@@ -145,9 +145,14 @@ interface CloudCluster {
   bobPhase: number;
 }
 
+export interface AmbientWeatherUpdateOptions {
+  syncSkyColor: boolean;
+  isDarkBackdrop: boolean;
+}
+
 export interface AmbientWeatherController {
   group: THREE.Group;
-  update: (dt: number, elapsed: number) => void;
+  update: (dt: number, elapsed: number, opts?: AmbientWeatherUpdateOptions) => void;
   advancePhase: () => void;
   setAutoCycle: (enabled: boolean) => void;
   dispose: () => void;
@@ -266,7 +271,17 @@ export function createAmbientWeather(
   let autoCycle = true;
   let lastReportedIdx = -1;
 
-  const update = (dt: number, elapsed: number) => {
+  const darkCloudTint = new THREE.Color(0x524d75);
+  const darkKeyColor = new THREE.Color(0xcbd7ff);
+  const darkHemiSky = new THREE.Color(0xbab4e8);
+  const darkHemiGround = new THREE.Color(0x474166);
+  const darkRimColor = new THREE.Color(0xa78bfa);
+
+  const update = (
+    dt: number,
+    elapsed: number,
+    opts: AmbientWeatherUpdateOptions = { syncSkyColor: true, isDarkBackdrop: false }
+  ) => {
     if (manualTargetPhase !== null) {
       const targetTime = manualTargetPhase * PHASE_DURATION;
       const totalDuration = PRESETS.length * PHASE_DURATION;
@@ -298,34 +313,56 @@ export function createAmbientWeather(
       onPhaseChange?.(WEATHER_PHASES[dominantIdx]);
     }
 
-    // Interpolate background & fog
-    if (scene.background instanceof THREE.Color) {
-      scene.background.copy(a.bg).lerp(b.bg, blend);
+    // Interpolate background color only when dynamic Pastel Gradient mode is active
+    if (opts.syncSkyColor) {
+      if (scene.background instanceof THREE.Color) {
+        scene.background.copy(a.bg).lerp(b.bg, blend);
+      }
+      if (scene.fog instanceof THREE.Fog) {
+        scene.fog.color.copy(a.bg).lerp(b.bg, blend);
+      }
     }
+
     if (scene.fog instanceof THREE.Fog) {
-      scene.fog.color.copy(a.bg).lerp(b.bg, blend);
       scene.fog.near = THREE.MathUtils.lerp(a.fogNear, b.fogNear, blend);
       scene.fog.far = THREE.MathUtils.lerp(a.fogFar, b.fogFar, blend);
     }
 
-    // Interpolate 3-point studio lighting
-    keyLight.color.copy(a.keyColor).lerp(b.keyColor, blend);
-    keyLight.intensity = THREE.MathUtils.lerp(a.keyIntensity, b.keyIntensity, blend);
+    // Interpolate 3-point studio lighting (preserving dark-mode balance when dark backdrop is active)
+    if (opts.isDarkBackdrop) {
+      keyLight.color.copy(darkKeyColor);
+      keyLight.intensity = THREE.MathUtils.lerp(a.keyIntensity, b.keyIntensity, blend) * 0.72;
 
-    hemiLight.color.copy(a.hemiSky).lerp(b.hemiSky, blend);
-    hemiLight.groundColor.copy(a.hemiGround).lerp(b.hemiGround, blend);
-    hemiLight.intensity = THREE.MathUtils.lerp(a.hemiIntensity, b.hemiIntensity, blend);
+      hemiLight.color.copy(darkHemiSky);
+      hemiLight.groundColor.copy(darkHemiGround);
+      hemiLight.intensity = THREE.MathUtils.lerp(a.hemiIntensity, b.hemiIntensity, blend) * 0.92;
 
-    rimLight.color.copy(a.rimColor).lerp(b.rimColor, blend);
-    rimLight.intensity = THREE.MathUtils.lerp(a.rimIntensity, b.rimIntensity, blend);
+      rimLight.color.copy(darkRimColor);
+      rimLight.intensity = 0.82;
+    } else {
+      keyLight.color.copy(a.keyColor).lerp(b.keyColor, blend);
+      keyLight.intensity = THREE.MathUtils.lerp(a.keyIntensity, b.keyIntensity, blend);
 
-    const accentBoost = THREE.MathUtils.lerp(a.accentBoost, b.accentBoost, blend);
+      hemiLight.color.copy(a.hemiSky).lerp(b.hemiSky, blend);
+      hemiLight.groundColor.copy(a.hemiGround).lerp(b.hemiGround, blend);
+      hemiLight.intensity = THREE.MathUtils.lerp(a.hemiIntensity, b.hemiIntensity, blend);
+
+      rimLight.color.copy(a.rimColor).lerp(b.rimColor, blend);
+      rimLight.intensity = THREE.MathUtils.lerp(a.rimIntensity, b.rimIntensity, blend);
+    }
+
+    const accentBoost =
+      THREE.MathUtils.lerp(a.accentBoost, b.accentBoost, blend) *
+      (opts.isDarkBackdrop ? 1.35 : 1.0);
     for (let i = 0; i < stationLights.length; i++) {
       stationLights[i].light.intensity = stationLights[i].baseIntensity * accentBoost;
     }
 
     // Interpolate background cloud cluster color, opacity & gentle orbit
     cloudMat.color.copy(a.cloudColor).lerp(b.cloudColor, blend);
+    if (opts.isDarkBackdrop) {
+      cloudMat.color.lerp(darkCloudTint, 0.72);
+    }
     cloudMat.opacity = THREE.MathUtils.lerp(a.cloudOpacity, b.cloudOpacity, blend);
     const windSpeed = THREE.MathUtils.lerp(a.windSpeed, b.windSpeed, blend);
 

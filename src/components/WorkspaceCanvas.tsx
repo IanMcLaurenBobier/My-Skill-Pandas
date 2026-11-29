@@ -13,6 +13,10 @@ import {
   WeatherPhaseMeta,
 } from '../scene/ambientWeather';
 import { createPandaIdleAnimations } from '../scene/animations/pandaIdleAnimations';
+import {
+  BackgroundManager,
+  createBackgroundManager,
+} from '../scene/backgroundManager';
 import { buildWorkspaceScene } from '../scene/buildWorkspace';
 
 interface WorkspaceCanvasProps {
@@ -21,6 +25,7 @@ interface WorkspaceCanvasProps {
   autoOrbit: boolean;
   cameraRequestNonce: number;
   weatherAdvanceNonce: number;
+  backgroundId: string;
   onSelectStation: (id: StationId | null) => void;
   onHoverStation: (id: StationId | null) => void;
   onWeatherChange: (phase: WeatherPhaseMeta) => void;
@@ -52,6 +57,7 @@ export function WorkspaceCanvas({
   autoOrbit,
   cameraRequestNonce,
   weatherAdvanceNonce,
+  backgroundId,
   onSelectStation,
   onHoverStation,
   onWeatherChange,
@@ -63,10 +69,13 @@ export function WorkspaceCanvas({
   const selectedRef = useRef<StationId | null>(selectedStation);
   const hoveredRef = useRef<StationId | null>(hoveredStation);
   const autoOrbitRef = useRef<boolean>(autoOrbit);
+  const backgroundIdRef = useRef<string>(backgroundId);
   const onSelectRef = useRef(onSelectStation);
   const onHoverRef = useRef(onHoverStation);
   const onWeatherRef = useRef(onWeatherChange);
   const advanceWeatherRef = useRef<(() => void) | null>(null);
+  const bgManagerRef = useRef<BackgroundManager | null>(null);
+  const weatherGroupRef = useRef<THREE.Group | null>(null);
 
   const cameraAnimRef = useRef<{
     active: boolean;
@@ -101,6 +110,14 @@ export function WorkspaceCanvas({
       advanceWeatherRef.current?.();
     }
   }, [weatherAdvanceNonce]);
+
+  useEffect(() => {
+    backgroundIdRef.current = backgroundId;
+    const container = mountRef.current;
+    const w = container?.clientWidth || window.innerWidth;
+    const h = container?.clientHeight || window.innerHeight;
+    bgManagerRef.current?.setBackground(backgroundId, w, h);
+  }, [backgroundId]);
 
   // Trigger smooth camera glide whenever station selection or reset nonce changes
   useEffect(() => {
@@ -215,7 +232,19 @@ export function WorkspaceCanvas({
       onPhaseChange: (phase) => onWeatherRef.current(phase),
     });
     scene.add(ambientWeather.group);
+    weatherGroupRef.current = ambientWeather.group;
     advanceWeatherRef.current = ambientWeather.advancePhase;
+
+    const backgroundManager = createBackgroundManager({
+      scene,
+      renderer,
+      keyLight,
+      hemiLight,
+      rimLight,
+      stationLights,
+    });
+    bgManagerRef.current = backgroundManager;
+    backgroundManager.setBackground(backgroundIdRef.current, width, height);
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
@@ -298,6 +327,7 @@ export function WorkspaceCanvas({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      backgroundManager.onResize(w, h);
     };
     window.addEventListener('resize', handleResize);
 
@@ -365,8 +395,11 @@ export function WorkspaceCanvas({
         );
       });
 
-      // Update gradual ambient weather cycle in background
-      ambientWeather.update(dt, t);
+      // Update gradual ambient weather cycle across all backgrounds
+      ambientWeather.update(dt, t, {
+        syncSkyColor: backgroundManager.isDynamicWeather(),
+        isDarkBackdrop: backgroundManager.isDarkBackdrop(),
+      });
 
       // Subtle central tech hub glow pulse
       workspace.hubCoreRing.rotation.z = t * 0.4;
@@ -392,6 +425,9 @@ export function WorkspaceCanvas({
       dom.removeEventListener('webglcontextrestored', handleContextRestored);
       pandaIdle.dispose();
       ambientWeather.dispose();
+      backgroundManager.dispose();
+      bgManagerRef.current = null;
+      weatherGroupRef.current = null;
       advanceWeatherRef.current = null;
       controls.dispose();
       workspace.dispose();
