@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Google AI Studio files not required to run or deploy the site
+.aistudio/
+public/assets/aistudio/
+metadata.json
